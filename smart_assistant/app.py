@@ -1,7 +1,7 @@
 """
 app.py
 ------
-FastAPI entry point.
+FastAPI entry point with rate limiting and input validation.
 
 Endpoints
 ---------
@@ -20,10 +20,12 @@ Or a single-turn CLI test:
 """
 
 import logging
+import time
+from collections import defaultdict
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from fastapi import FastAPI, HTTPException, Request
+from pydantic import BaseModel, field_validator
 
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
@@ -57,11 +59,44 @@ app = FastAPI(title="Smart Assistant API", lifespan=lifespan)
 
 
 # ---------------------------------------------------------------------------
-# Models
+# Rate limiting (in-memory, per-IP)
 # ---------------------------------------------------------------------------
+
+RATE_LIMIT = 30          # max requests
+RATE_WINDOW = 60         # per N seconds
+_rate_store: dict[str, list[float]] = defaultdict(list)
+
+
+def _check_rate_limit(client_ip: str) -> None:
+    now = time.time()
+    timestamps = _rate_store[client_ip]
+    _rate_store[client_ip] = [t for t in timestamps if now - t < RATE_WINDOW]
+    if len(_rate_store[client_ip]) >= RATE_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Rate limit exceeded. Max {RATE_LIMIT} requests per {RATE_WINDOW}s.",
+        )
+    _rate_store[client_ip].append(now)
+
+
+# ---------------------------------------------------------------------------
+# Models with validation
+# ---------------------------------------------------------------------------
+
+MAX_MESSAGE_LENGTH = 2000
 
 class ChatRequest(BaseModel):
     message: str
+
+    @field_validator("message")
+    @classmethod
+    def validate_message(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("message cannot be empty")
+        if len(v) > MAX_MESSAGE_LENGTH:
+            raise ValueError(f"message exceeds {MAX_MESSAGE_LENGTH} characters")
+        return v
 
 
 class ChatResponse(BaseModel):
@@ -78,9 +113,8 @@ async def health():
 
 
 @app.post("/chat", response_model=ChatResponse)
-async def chat(req: ChatRequest):
-    if not req.message.strip():
-        raise HTTPException(status_code=400, detail="message cannot be empty")
+async def chat(req: ChatRequest, request: Request):
+    _check_rate_limit(request.client.host)
 
     runner = Runner(
         agent=root_agent,

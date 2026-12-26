@@ -13,14 +13,14 @@ import re
 # ---------------------------------------------------------------------------
 
 _12H = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", re.IGNORECASE)
-_KEYWORDS = {
-    "morning": "9:00 AM",
-    "noon": "12:00 PM",
-    "afternoon": "2:00 PM",
-    "evening": "7:00 PM",
-    "night": "9:00 PM",
-    "midnight": "12:00 AM",
-}
+_KEYWORDS = [
+    ("midnight", "12:00 AM"),
+    ("afternoon", "2:00 PM"),
+    ("morning", "9:00 AM"),
+    ("noon", "12:00 PM"),
+    ("evening", "7:00 PM"),
+    ("night", "9:00 PM"),
+]
 
 
 def normalize_time(text: str) -> str | None:
@@ -37,8 +37,8 @@ def normalize_time(text: str) -> str | None:
     """
     text_lower = text.lower()
 
-    # keyword first
-    for kw, canonical in _KEYWORDS.items():
+    # keyword first (longer keywords checked before shorter substrings)
+    for kw, canonical in _KEYWORDS:
         if kw in text_lower:
             return canonical
 

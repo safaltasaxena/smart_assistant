@@ -65,22 +65,9 @@ def load(user_id: str, key: str) -> list:
 
 
 def save(user_id: str, key: str, value) -> None:
-    print("=" * 50)
-    print("SAVE CALLED")
-    print("User:", user_id)
-    print("Key:", key)
-    print("Value:", value)
-
-    logger.info("SAVE user=%s key=%s", user_id, key)
-
-    try:
-        _ref(user_id).set({key: value}, merge=True)
-        print("✅ SAVE SUCCESS")
-    except Exception as e:
-        print("❌ SAVE FAILED")
-        print(type(e).__name__)
-        print(e)
-        raise
+    logger.info("save user=%s key=%s count=%s", user_id, key,
+                len(value) if isinstance(value, list) else 1)
+    _ref(user_id).set({key: value}, merge=True)
 
 
 # ---------------------------------------------------------------------------

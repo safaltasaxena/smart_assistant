@@ -30,12 +30,14 @@ from .utils import (
     detect_urgency,
 )
 
-USER_ID = "default_user"
-
-
 # ---------------------------------------------------------------------------
-# Internal helper
+# Internal helpers
 # ---------------------------------------------------------------------------
+
+def _uid(tool_context: ToolContext) -> str:
+    """Extract the user ID from the ADK session (set in adk web sidebar)."""
+    return tool_context.session.user_id
+
 
 def _write(tool_context: ToolContext, result: dict) -> dict:
     """Write result to state and return it."""
@@ -68,7 +70,8 @@ def tool_create_task(
         else assign_time_based_on_urgency(resolved_urgency)
     )
 
-    conflict = check_conflict(USER_ID, resolved_time)
+    uid = _uid(tool_context)
+    conflict = check_conflict(uid, resolved_time)
 
     if conflict:
         return _write(
@@ -80,7 +83,7 @@ def tool_create_task(
             },
         )
 
-    task = add_task(USER_ID, title, resolved_time, resolved_urgency)
+    task = add_task(uid, title, resolved_time, resolved_urgency)
     return _write(tool_context, {
         "status": "success",
         "action": "task_created",
@@ -101,9 +104,10 @@ def tool_edit_task(
         updates["title"] = title
     if urgency:
         updates["urgency"] = urgency
+    uid = _uid(tool_context)
     if time:
         nt = normalize_time(time)
-        if nt and check_conflict(USER_ID, nt):
+        if nt and check_conflict(uid, nt):
             return _write(tool_context, {
                 "status": "conflict",
                 "conflicting_time": nt,
@@ -111,7 +115,7 @@ def tool_edit_task(
             })
         updates["time"] = nt or time
 
-    updated = db_edit_task(USER_ID, task_id, **updates)
+    updated = db_edit_task(uid, task_id, **updates)
     if updated is None:
         return _write(tool_context, {
             "status": "error",
@@ -129,7 +133,8 @@ def tool_delete_task(
     task_id: str,
 ) -> dict:
     """Delete a task by its ID."""
-    ok = db_delete_task(USER_ID, task_id)
+    uid = _uid(tool_context)
+    ok = db_delete_task(uid, task_id)
     if not ok:
         return _write(tool_context, {
             "status": "error",
@@ -163,9 +168,10 @@ def tool_schedule_event(
     time       : time string (any format); defaults to '10:00 AM' if omitted
     event_type : 'meeting' | 'study'
     """
+    uid = _uid(tool_context)
     resolved_time = normalize_time(time) if time else "10:00 AM"
     resolved_urgency = urgency or detect_urgency(title)
-    conflict = check_conflict(USER_ID, resolved_time)
+    conflict = check_conflict(uid, resolved_time)
 
     if conflict:
         return _write(
@@ -176,10 +182,9 @@ def tool_schedule_event(
                 "message": f"{conflict['title']} already exists at {resolved_time}.",
             },
         )
-    
 
     event = add_event(
-        USER_ID,
+        uid,
         title,
         resolved_time,
         resolved_urgency,
@@ -202,9 +207,10 @@ def tool_edit_event(
     updates: dict = {}
     if title:
         updates["title"] = title
+    uid = _uid(tool_context)
     if time:
         nt = normalize_time(time)
-        if nt and check_conflict(USER_ID, nt):
+        if nt and check_conflict(uid, nt):
             return _write(tool_context, {
                 "status": "conflict",
                 "conflicting_time": nt,
@@ -212,7 +218,7 @@ def tool_edit_event(
             })
         updates["time"] = nt or time
 
-    updated = db_edit_event(USER_ID, event_id, **updates)
+    updated = db_edit_event(uid, event_id, **updates)
     if updated is None:
         return _write(tool_context, {
             "status": "error",
@@ -230,7 +236,8 @@ def tool_delete_event(
     event_id: str,
 ) -> dict:
     """Delete an event by its ID."""
-    ok = db_delete_event(USER_ID, event_id)
+    uid = _uid(tool_context)
+    ok = db_delete_event(uid, event_id)
     if not ok:
         return _write(tool_context, {
             "status": "error",
@@ -252,7 +259,7 @@ def tool_save_note(
     note: str,
 ) -> dict:
     """Save a free-form note."""
-    saved = add_note(USER_ID, note)
+    saved = add_note(_uid(tool_context), note)
     return _write(tool_context, {
         "status": "success",
         "action": "note_saved",
@@ -268,9 +275,10 @@ def tool_daily_plan(
     tool_context: ToolContext,
 ) -> dict:
     """Return all tasks, events, and notes sorted by time."""
-    tasks  = sorted(get_tasks(USER_ID),  key=lambda x: x.get("time", ""))
-    events = sorted(get_events(USER_ID), key=lambda x: x.get("time", ""))
-    notes  = get_notes(USER_ID)
+    uid = _uid(tool_context)
+    tasks  = sorted(get_tasks(uid),  key=lambda x: x.get("time", ""))
+    events = sorted(get_events(uid), key=lambda x: x.get("time", ""))
+    notes  = get_notes(uid)
 
     return _write(tool_context, {
         "status": "success",

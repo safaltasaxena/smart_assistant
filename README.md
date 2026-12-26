@@ -103,7 +103,7 @@ flowchart TD
 ```
 
 Data movement and orchestration:
-- Persistent state is stored in Firestore under collection `users` and document per user_id (tools use a hardcoded USER_ID="default_user" by default).
+- Persistent state is stored in Firestore under collection `users` and document per user_id. Tools read the user ID from the ADK session (`tool_context.session.user_id`), so each user in `adk web` gets isolated data.
 - Tool execution is synchronous and single-turn; no background workers or message queues are present in the repository.
 - The router and agents are configured in code (smart_assistant/agent.py) and exposed via the ADK runtime.
 
@@ -174,16 +174,25 @@ Repository top-level:
 .
 ├── .dockerignore
 ├── .gitignore
+├── .github/workflows/ci.yml
 ├── Dockerfile
 ├── README.md
 ├── requirements.txt
-└── smart_assistant/
-    ├── __init__.py
-    ├── agent.py
-    ├── instructions.py
-    ├── tools.py
-    ├── db.py
-    └── utils.py
+├── smart_assistant/
+│   ├── __init__.py
+│   ├── agent.py
+│   ├── app.py
+│   ├── instructions.py
+│   ├── tools.py
+│   ├── db.py
+│   └── utils.py
+├── tests/
+│   ├── test_utils.py
+│   ├── test_db.py
+│   └── test_tools.py
+└── evals/
+    ├── cases.py
+    └── run_evals.py
 ```
 
 Responsibilities:
@@ -234,7 +243,7 @@ pip install -r requirements.txt
 Example `.env` content:
 ```
 GOOGLE_CLOUD_PROJECT=your-gcp-project-id
-MODEL=gemini-2.0-flash
+MODEL=gemini-3.8-flash
 ```
 
 5. Run locally with the ADK runtime (requires `adk` CLI installed via google-adk)
@@ -263,7 +272,7 @@ Variable | Required | Description
 --- | ---: | ---
 GOOGLE_CLOUD_PROJECT | Yes | GCP project id used to initialize Firestore client (db.py raises if unset).
 GOOGLE_GENAI_MODEL | No | Preferred environment variable name for the Google GenAI model; falls back to MODEL if set.
-MODEL | No | Alternate environment variable for the model name; default in code is "gemini-2.0-flash".
+MODEL | No | Alternate environment variable for the model name; default in code is "gemini-3.8-flash".
 PYTHONUNBUFFERED | No | Set by Dockerfile to "1" to disable Python output buffering in containerized runtime.
 
 Note: The code uses python-dotenv to load a .env file. The Firestore client will require valid credentials in the execution environment to access Firestore; the repository checks only for GOOGLE_CLOUD_PROJECT explicitly.
@@ -382,7 +391,7 @@ Stages in detail:
    - The Formatter agent runs after the Planner and reads state["last_result"] to produce the final, user-facing natural language response according to strict rules (concise, include IDs when present, explain conflicts, etc.).
 
 5. Persistence
-   - db.py writes to Firestore under collection `users` and a document identified by `user_id` (tools use USER_ID="default_user" by default).
+   - db.py writes to Firestore under collection `users` and a document identified by `user_id` (read from the ADK session per user).
    - All saves use merge semantics to avoid destroying sibling fields.
 
 ---
@@ -430,23 +439,74 @@ Stages in detail:
 - Firestore access:
   - db.py initializes a Firestore client using the environment; the repository requires a properly configured runtime environment with appropriate credentials. The code checks only for the project id; standard Google Cloud credential handling (application default credentials or service account key) should be configured externally.
 
-- No authentication/authorization:
-  - There is no multi-user authentication or API key management implemented in the repository; tools use a hardcoded USER_ID ("default_user"), so production deployments must add proper authentication, authorization, and per-user separation before exposing to end users.
+- Multi-user isolation:
+  - Tools read the user ID from the ADK session (`tool_context.session.user_id`), so each user in `adk web` gets isolated Firestore data. Production deployments should add proper authentication (OAuth or Firebase Auth) before exposing to end users.
 
-- Input validation:
-  - The Planner enforces some validation flows (e.g., missing time detection). Tools normalize and sanitize time strings via utils.normalize_time. There is no additional input sanitization or rate-limiting in code.
+- Input validation & rate limiting:
+  - The `/chat` API endpoint validates message length (max 2000 chars), rejects empty messages, and enforces per-IP rate limiting (30 requests per 60 seconds).
+  - The Planner enforces parameter validation flows (e.g., missing time detection). Tools normalize time strings via utils.normalize_time.
+
+---
+
+## Testing
+
+Run unit tests (no Firestore needed for utils and tools):
+```bash
+pip install pytest
+pytest tests/test_utils.py tests/test_tools.py -v
+```
+
+Run integration tests (requires Firestore access):
+```bash
+pytest tests/test_db.py -v
+```
+
+Run all tests:
+```bash
+pytest tests/ -v
+```
+
+---
+
+## Evals
+
+The eval suite tests the agent pipeline end-to-end against predefined cases:
+
+```bash
+# Run all evals
+python -m evals.run_evals
+
+# Run specific category
+python -m evals.run_evals --category routing
+python -m evals.run_evals --category tools
+python -m evals.run_evals --category e2e
+```
+
+Eval categories:
+- **Routing** (18 cases) — verifies the router delegates to the correct sub-agent (general vs sequential)
+- **Tool Selection** (18 cases) — verifies the planner calls the correct tool for each intent
+- **End-to-End** (5 cases) — sends messages through the full pipeline and asserts on response quality
+
+The runner prints a scorecard with pass/fail per case and overall accuracy percentages.
+
+---
+
+## CI/CD
+
+GitHub Actions runs on every push/PR to `main`:
+- **test** job: runs `test_utils.py` and `test_tools.py` (mocked, no Firestore needed)
+- **lint** job: runs `ruff` linter on `smart_assistant/` and `tests/`
 
 ---
 
 ## Future Improvements
 
-- Multi-user support & authentication: Replace hardcoded USER_ID with per-request authenticated user identification and integrate an authentication layer (OAuth or token-based) to ensure per-user isolation and permissions.
-- Robust credential handling: Document and script secure provisioning of service account credentials (or use workload identity) and validate Firestore access at startup with clear health checks.
-- Async and batching: Convert Firestore operations to async patterns or add batching for scenarios with high throughput to reduce latency.
-- Tests & CI: Add unit tests for tools, db functions (using an emulator or mocks), and instruction-driven integration tests for planner/formatter flows. Add a GitHub Actions workflow for linting and tests.
-- Resiliency & retries: Implement structured retry/backoff for transient Firestore errors and better circuit-breaker logic around external calls.
-- Rate limiting & monitoring: Add request throttling, structured logs, and metrics export (Prometheus or Cloud Monitoring) so the deployment can be operated safely in production.
-- Expand time parsing: Integrate a robust date-time parser (for example, dateparser or duckling) to handle a wider range of natural-language time expressions and dates.
+- Authentication: Add Firebase Auth or OAuth to the `/chat` API for production-grade user identity.
+- Async Firestore: Convert Firestore operations to async patterns for lower latency under load.
+- Resiliency & retries: Implement structured retry/backoff for transient Firestore errors.
+- Expand time parsing: Integrate a robust date-time parser (e.g., dateparser) for wider natural-language time support.
+- Monitoring: Add structured logs and metrics export (Prometheus or Cloud Monitoring) for production observability.
+- Recurring tasks: Support "remind me every Monday" style recurring schedules.
 
 ---
 
