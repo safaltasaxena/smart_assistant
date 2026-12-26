@@ -1,5 +1,9 @@
 # Smart Assistant
 
+[![CI](https://github.com/safaltasaxena/smart_assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/safaltasaxena/smart_assistant/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+
 An AI-powered personal assistant built with **Google ADK** that manages tasks, events, and notes through natural conversation. Uses **Groq** for fast LLM inference, **Google Cloud Firestore** for persistence, and **Langfuse** for observability. Deployed on **Cloud Run** with CI/CD via GitHub Actions.
 
 ---
