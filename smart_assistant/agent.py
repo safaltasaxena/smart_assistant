@@ -30,18 +30,17 @@ Architecture
 Compatible with: `adk web`, `adk run`, FastAPI via Runner.
 """
 
-import os
 import logging
+import os
 
 from dotenv import load_dotenv
-
 from google.adk.agents import LlmAgent, SequentialAgent
 
 from .instructions import (
-    ROUTER_AGENT_ORCHESTRATOR,
+    FORMATTER_AGENT,
     GENERAL_AGENT,
     PLANNER_AGENT,
-    FORMATTER_AGENT,
+    ROUTER_AGENT_ORCHESTRATOR,
 )
 from .tools import ALL_TOOLS
 

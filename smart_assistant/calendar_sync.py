@@ -15,13 +15,13 @@ Setup:
 The token is reused on subsequent runs. If it expires, it auto-refreshes.
 """
 
-import os
 import logging
-from datetime import datetime, timedelta
+import os
+from datetime import UTC, datetime, timedelta
 
+from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
-from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
 
 logger = logging.getLogger(__name__)
@@ -60,9 +60,9 @@ def get_todays_calendar_events() -> list[dict]:
     if not service:
         return []
 
-    now = datetime.utcnow()
-    start_of_day = now.replace(hour=0, minute=0, second=0).isoformat() + "Z"
-    end_of_day = now.replace(hour=23, minute=59, second=59).isoformat() + "Z"
+    now = datetime.now(tz=UTC)
+    start_of_day = now.replace(hour=0, minute=0, second=0).isoformat()
+    end_of_day = now.replace(hour=23, minute=59, second=59).isoformat()
 
     try:
         result = service.events().list(
@@ -83,7 +83,7 @@ def get_todays_calendar_events() -> list[dict]:
                 "calendar_id": item.get("id"),
             })
         return events
-    except Exception as e:
+    except (ValueError, OSError) as e:
         logger.error("Failed to fetch calendar events: %s", e)
         return []
 
@@ -124,7 +124,7 @@ def add_to_calendar(title: str, time_str: str, duration_minutes: int = 60) -> di
             "time": time_str,
             "link": created.get("htmlLink"),
         }
-    except Exception as e:
+    except (ValueError, OSError) as e:
         logger.error("Failed to create calendar event: %s", e)
         return None
 
@@ -138,7 +138,7 @@ def delete_from_calendar(calendar_id: str) -> bool:
     try:
         service.events().delete(calendarId="primary", eventId=calendar_id).execute()
         return True
-    except Exception as e:
+    except (ValueError, OSError) as e:
         logger.error("Failed to delete calendar event: %s", e)
         return False
 
@@ -159,14 +159,14 @@ def _parse_time_to_datetime(time_str: str) -> datetime | None:
     elif period == "AM" and hour == 12:
         hour = 0
 
-    now = datetime.utcnow()
+    now = datetime.now(tz=UTC)
     return now.replace(hour=hour, minute=mins, second=0, microsecond=0)
 
 
 def _format_time(iso_str: str) -> str:
     """Convert ISO datetime to 'H:MM AM/PM'."""
     try:
-        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(iso_str)
         return dt.strftime("%-I:%M %p").replace("%-I", str(dt.hour % 12 or 12))
-    except Exception:
+    except (ValueError, TypeError):
         return iso_str

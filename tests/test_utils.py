@@ -1,13 +1,13 @@
 """Unit tests for smart_assistant.utils — pure functions, no I/O."""
 
 import pytest
+
 from smart_assistant.utils import (
-    normalize_time,
+    compare_urgency,
     detect_urgency,
     generate_plan,
-    compare_urgency,
+    normalize_time,
 )
-
 
 # ---------------------------------------------------------------------------
 # normalize_time

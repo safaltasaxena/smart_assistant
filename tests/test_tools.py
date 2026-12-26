@@ -1,17 +1,17 @@
 """Unit tests for smart_assistant.tools — mocks Firestore, tests tool logic."""
 
 import uuid
-import pytest
 from unittest.mock import MagicMock, patch
+
 from smart_assistant.tools import (
     tool_create_task,
-    tool_edit_task,
-    tool_delete_task,
-    tool_schedule_event,
-    tool_edit_event,
-    tool_delete_event,
-    tool_save_note,
     tool_daily_plan,
+    tool_delete_event,
+    tool_delete_task,
+    tool_edit_event,
+    tool_edit_task,
+    tool_save_note,
+    tool_schedule_event,
 )
 
 TEST_USER = f"test_tools_{uuid.uuid4().hex[:8]}"
@@ -43,13 +43,14 @@ class TestToolCreateTask:
         assert result["task"]["title"] == "Gym"
         assert ctx.state["last_result"] == result
 
+    @patch("smart_assistant.tools.find_next_free_slot", return_value="7:00 PM")
     @patch("smart_assistant.tools.check_conflict")
-    def test_conflict(self, mock_conflict):
+    def test_conflict(self, mock_conflict, mock_free_slot):
         mock_conflict.return_value = {"title": "Call", "time": "6:00 PM"}
         ctx = _make_ctx()
         result = tool_create_task(ctx, title="Gym", time="6pm", urgency="medium")
         assert result["status"] == "conflict"
-        assert "Call" in result["message"]
+        assert "suggested_time" in result
 
 
 class TestToolEditTask:
@@ -99,8 +100,9 @@ class TestToolScheduleEvent:
         assert result["status"] == "success"
         assert result["event"]["title"] == "Standup"
 
+    @patch("smart_assistant.tools.find_next_free_slot", return_value="10:00 AM")
     @patch("smart_assistant.tools.check_conflict")
-    def test_conflict(self, mock_conflict):
+    def test_conflict(self, mock_conflict, mock_free_slot):
         mock_conflict.return_value = {"title": "Gym", "time": "9:00 AM"}
         ctx = _make_ctx()
         result = tool_schedule_event(ctx, title="Standup", time="9am")

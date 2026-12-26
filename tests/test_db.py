@@ -5,14 +5,26 @@ Run with: pytest tests/test_db.py -v
 """
 
 import uuid
+
 import pytest
+
 from smart_assistant.db import (
-    load, save,
-    add_task, get_tasks, edit_task, delete_task,
-    add_event, get_events, edit_event, delete_event,
-    add_note, get_notes,
-    check_conflict, get_all_times, get_item_at_time,
     _ref,
+    add_event,
+    add_note,
+    add_task,
+    check_conflict,
+    delete_event,
+    delete_task,
+    edit_event,
+    edit_task,
+    get_all_times,
+    get_events,
+    get_item_at_time,
+    get_notes,
+    get_tasks,
+    load,
+    save,
 )
 
 TEST_USER = f"test_user_{uuid.uuid4().hex[:8]}"
@@ -24,7 +36,7 @@ def cleanup():
     yield
     try:
         _ref(TEST_USER).delete()
-    except Exception:
+    except (ValueError, OSError):
         pass
 
 

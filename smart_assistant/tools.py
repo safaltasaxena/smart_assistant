@@ -17,21 +17,27 @@ No LLM calls live inside these functions — they are pure Python.
 
 from google.adk.tools.tool_context import ToolContext
 
-from .db import (
-    add_task, edit_task as db_edit_task, delete_task as db_delete_task,
-    get_tasks,
-    add_event, edit_event as db_edit_event, delete_event as db_delete_event,
-    get_events,
-    add_note, get_notes,
-    check_conflict, find_next_free_slot,
-)
-from .utils import (
-    normalize_time,
-    detect_urgency,
-)
 from .calendar_sync import (
-    get_todays_calendar_events,
     add_to_calendar,
+    get_todays_calendar_events,
+)
+from .db import (
+    add_event,
+    add_note,
+    add_task,
+    check_conflict,
+    find_next_free_slot,
+    get_events,
+    get_notes,
+    get_tasks,
+)
+from .db import delete_event as db_delete_event
+from .db import delete_task as db_delete_task
+from .db import edit_event as db_edit_event
+from .db import edit_task as db_edit_task
+from .utils import (
+    detect_urgency,
+    normalize_time,
 )
 
 # ---------------------------------------------------------------------------
@@ -73,7 +79,7 @@ def tool_create_task(
     resolved_urgency = urgency or detect_urgency(title)
     resolved_time = (
         normalize_time(time) if time
-        else assign_time_based_on_urgency(resolved_urgency)
+        else _assign_time_based_on_urgency(resolved_urgency)
     )
 
     uid = _uid(tool_context)
@@ -230,6 +236,8 @@ def tool_edit_event(
     updates: dict = {}
     if title:
         updates["title"] = title
+    if urgency:
+        updates["urgency"] = urgency
     uid = _uid(tool_context)
     if time:
         nt = normalize_time(time)
@@ -295,6 +303,12 @@ def tool_save_note(
 # ---------------------------------------------------------------------------
 
 URGENCY_RANK = {"high": 0, "medium": 1, "low": 2}
+
+_DEFAULT_TIME_BY_URGENCY = {"high": "9:00 AM", "medium": "12:00 PM", "low": "3:00 PM"}
+
+
+def _assign_time_based_on_urgency(urgency: str) -> str:
+    return _DEFAULT_TIME_BY_URGENCY.get(urgency, "10:00 AM")
 
 
 def _time_sort_key(time_str: str) -> tuple:

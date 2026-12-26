@@ -21,9 +21,8 @@ from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai.types import Content, Part
 
+from evals.cases import END_TO_END_CASES, ROUTING_CASES, TOOL_SELECTION_CASES
 from smart_assistant.agent import root_agent
-from evals.cases import ROUTING_CASES, TOOL_SELECTION_CASES, END_TO_END_CASES
-
 
 # ---------------------------------------------------------------------------
 # Helpers

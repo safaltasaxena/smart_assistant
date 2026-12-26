@@ -15,26 +15,31 @@ All writes use merge=True so partial updates never destroy sibling fields.
 All reads return an empty list/dict when the document is missing.
 """
 
-import os
 import logging
+import os
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from google.cloud import firestore
 from dotenv import load_dotenv
+from google.cloud import firestore
 
 load_dotenv()
 
 logger = logging.getLogger(__name__)
 
 PROJECT_ID = os.getenv("GOOGLE_CLOUD_PROJECT")
-if not PROJECT_ID:
-    raise RuntimeError("GOOGLE_CLOUD_PROJECT not set in .env")
 
-try:
-    _db = firestore.Client(project=PROJECT_ID)
-except Exception as exc:
-    raise RuntimeError(f"Firestore init failed: {exc}") from exc
+_db = None
+
+
+def _get_db() -> firestore.Client:
+    """Lazy-init the Firestore client on first use."""
+    global _db
+    if _db is None:
+        if not PROJECT_ID:
+            raise RuntimeError("GOOGLE_CLOUD_PROJECT not set in .env")
+        _db = firestore.Client(project=PROJECT_ID)
+    return _db
 
 
 # ---------------------------------------------------------------------------
@@ -42,11 +47,11 @@ except Exception as exc:
 # ---------------------------------------------------------------------------
 
 def _ref(user_id: str):
-    return _db.collection("users").document(user_id)
+    return _get_db().collection("users").document(user_id)
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def make_id() -> str:
