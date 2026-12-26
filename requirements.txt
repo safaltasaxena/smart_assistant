@@ -9,5 +9,6 @@ google-genai>=1.5.0
 fastapi>=0.111.0
 uvicorn[standard]>=0.30.0
 pydantic>=2.7.0
-google-adk==2.6.1
+google-adk[extensions]==2.6.1
+litellm>=1.75.5
 python-dotenv
