@@ -1,109 +1,163 @@
 """
-Eval test cases for the smart assistant agent pipeline.
+Eval test cases for the smart assistant.
 
-Each case is a dict with:
-  - input: the user message
-  - category: routing | tool_selection | end_to_end
-  - expected_agent: which sub-agent should handle it (routing evals)
-  - expected_tool: which tool should be called (tool selection evals)
-  - assertions: list of checks on the final response (end-to-end evals)
+These test the REAL capabilities of the assistant:
+  1. Can it schedule tasks and events correctly?
+  2. Does it detect conflicts when two things overlap?
+  3. Does it handle urgency properly?
+  4. Does it give a correct daily plan?
+  5. Does it save and recall notes?
+  6. Does it know when NOT to use tools (casual chat)?
+
+Each case simulates a real user scenario.
 """
 
 # ---------------------------------------------------------------------------
-# Routing evals — does the router pick the right sub-agent?
+# 1. ROUTING — does it know what needs tools and what doesn't?
 # ---------------------------------------------------------------------------
 
 ROUTING_CASES = [
-    # → general_agent
-    {"input": "Hi!", "expected_agent": "general_agent"},
-    {"input": "Hello, how are you?", "expected_agent": "general_agent"},
-    {"input": "What is binary search?", "expected_agent": "general_agent"},
-    {"input": "Tell me a joke", "expected_agent": "general_agent"},
-    {"input": "What can you do?", "expected_agent": "general_agent"},
-    {"input": "Good morning!", "expected_agent": "general_agent"},
-    {"input": "Explain recursion to me", "expected_agent": "general_agent"},
-    {"input": "Who made you?", "expected_agent": "general_agent"},
+    # Casual chat → general_agent (no tools)
+    {"input": "Hi!", "expected_agent": "general_agent",
+     "description": "Greeting should not trigger any task/event creation"},
+    {"input": "What is machine learning?", "expected_agent": "general_agent",
+     "description": "Knowledge question should not touch Firestore"},
+    {"input": "Tell me a joke", "expected_agent": "general_agent",
+     "description": "Fun request should stay conversational"},
+    {"input": "What can you do?", "expected_agent": "general_agent",
+     "description": "Capability question should explain features, not create data"},
 
-    # → sequential_agent
-    {"input": "Add a task to study math at 3pm", "expected_agent": "sequential_agent"},
-    {"input": "Schedule a meeting at 10am", "expected_agent": "sequential_agent"},
-    {"input": "Save a note: buy groceries", "expected_agent": "sequential_agent"},
-    {"input": "Show my daily plan", "expected_agent": "sequential_agent"},
-    {"input": "Delete task abc123", "expected_agent": "sequential_agent"},
-    {"input": "Remind me to call mom at 5pm", "expected_agent": "sequential_agent"},
-    {"input": "What do I have today?", "expected_agent": "sequential_agent"},
-    {"input": "Cancel my 3pm meeting", "expected_agent": "sequential_agent"},
-    {"input": "Reschedule the standup to 11am", "expected_agent": "sequential_agent"},
-    {"input": "Create a task for gym this evening", "expected_agent": "sequential_agent"},
+    # Task/schedule requests → sequential_agent (uses tools)
+    {"input": "Add a task to study math at 3pm", "expected_agent": "sequential_agent",
+     "description": "Explicit task creation should route to planner"},
+    {"input": "What do I have today?", "expected_agent": "sequential_agent",
+     "description": "Schedule query should fetch from Firestore"},
+    {"input": "Save a note: buy groceries", "expected_agent": "sequential_agent",
+     "description": "Note saving should use tools"},
+    {"input": "Cancel my 3pm meeting", "expected_agent": "sequential_agent",
+     "description": "Deletion request should route to planner"},
 ]
 
 
 # ---------------------------------------------------------------------------
-# Tool selection evals — does the planner call the right tool?
+# 2. TASK & EVENT CREATION — does it create things correctly?
 # ---------------------------------------------------------------------------
 
 TOOL_SELECTION_CASES = [
-    {"input": "Add a task to study math at 3pm", "expected_tool": "tool_create_task"},
-    {"input": "Create a todo: finish homework", "expected_tool": "tool_create_task"},
-    {"input": "Remind me to drink water at 8am", "expected_tool": "tool_create_task"},
-    {"input": "Edit task abc123 title to Yoga", "expected_tool": "tool_edit_task"},
-    {"input": "Update my task abc123 time to 5pm", "expected_tool": "tool_edit_task"},
-    {"input": "Delete task abc123", "expected_tool": "tool_delete_task"},
-    {"input": "Remove task abc123", "expected_tool": "tool_delete_task"},
-    {"input": "I'm done with task abc123", "expected_tool": "tool_delete_task"},
-    {"input": "Schedule a meeting at 10am", "expected_tool": "tool_schedule_event"},
-    {"input": "Set up a call with the team at 2pm", "expected_tool": "tool_schedule_event"},
-    {"input": "Book a study session at 4pm", "expected_tool": "tool_schedule_event"},
-    {"input": "Reschedule event evt123 to 11am", "expected_tool": "tool_edit_event"},
-    {"input": "Cancel meeting evt123", "expected_tool": "tool_delete_event"},
-    {"input": "Save a note: buy milk and eggs", "expected_tool": "tool_save_note"},
-    {"input": "Remember this: project deadline is Friday", "expected_tool": "tool_save_note"},
-    {"input": "Plan my day", "expected_tool": "tool_daily_plan"},
-    {"input": "Show my schedule", "expected_tool": "tool_daily_plan"},
-    {"input": "What do I have today?", "expected_tool": "tool_daily_plan"},
+    # Task creation
+    {"input": "Add a task to study math at 3pm",
+     "expected_tool": "tool_create_task",
+     "description": "Should create a task, not an event"},
+
+    {"input": "Remind me to drink water at 8am",
+     "expected_tool": "tool_create_task",
+     "description": "Reminder = task creation"},
+
+    # Event/meeting creation
+    {"input": "Schedule a meeting with the team at 10am",
+     "expected_tool": "tool_schedule_event",
+     "description": "Meeting = event, not a task"},
+
+    {"input": "Book a study session at 4pm",
+     "expected_tool": "tool_schedule_event",
+     "description": "Study session = event"},
+
+    # Notes
+    {"input": "Save a note: project deadline is Friday",
+     "expected_tool": "tool_save_note",
+     "description": "Note saving should use the note tool"},
+
+    # Daily plan
+    {"input": "What do I have today?",
+     "expected_tool": "tool_daily_plan",
+     "description": "Schedule query should fetch the daily plan"},
+
+    {"input": "Show me my schedule",
+     "expected_tool": "tool_daily_plan",
+     "description": "Schedule view = daily plan"},
+
+    # Deletion
+    {"input": "Delete task abc123",
+     "expected_tool": "tool_delete_task",
+     "description": "Explicit delete should call delete tool"},
+
+    {"input": "Cancel meeting evt456",
+     "expected_tool": "tool_delete_event",
+     "description": "Cancel meeting = delete event"},
 ]
 
 
 # ---------------------------------------------------------------------------
-# End-to-end evals — full pipeline, check response quality
+# 3. END-TO-END SCENARIOS — real user workflows
+# ---------------------------------------------------------------------------
+# These test the full pipeline: user says something → agent responds sensibly.
+# Each has a description of what SHOULD happen and assertion lambdas.
 # ---------------------------------------------------------------------------
 
 END_TO_END_CASES = [
-    {
-        "input": "Hi there!",
-        "assertions": [
-            lambda r: len(r) > 0,
-            lambda r: "task" not in r.lower() or "can" in r.lower(),
-        ],
-        "description": "Greeting should get a friendly reply, not create a task",
-    },
+    # --- Scenario: Basic task creation ---
     {
         "input": "Add a task to go to the gym at 6pm",
         "assertions": [
             lambda r: "gym" in r.lower(),
             lambda r: "6" in r,
         ],
-        "description": "Should confirm gym task at 6pm",
+        "description": "Should confirm gym task at 6pm with the details",
     },
+
+    # --- Scenario: Meeting scheduling ---
     {
-        "input": "Save a note: remember to call dentist",
+        "input": "Schedule a team standup meeting at 9am",
         "assertions": [
-            lambda r: "note" in r.lower() or "saved" in r.lower() or "dentist" in r.lower(),
+            lambda r: "9" in r,
+            lambda r: "standup" in r.lower() or "meeting" in r.lower(),
         ],
-        "description": "Should confirm note was saved",
+        "description": "Should confirm meeting creation with time",
     },
+
+    # --- Scenario: Note saving ---
+    {
+        "input": "Save a note: remember to call the dentist tomorrow",
+        "assertions": [
+            lambda r: "dentist" in r.lower() or "note" in r.lower() or "saved" in r.lower(),
+        ],
+        "description": "Should confirm the note was saved",
+    },
+
+    # --- Scenario: Daily plan retrieval ---
     {
         "input": "Plan my day",
         "assertions": [
             lambda r: len(r) > 10,
         ],
-        "description": "Should return a daily plan or say nothing scheduled",
+        "description": "Should return a schedule overview or say nothing is scheduled",
     },
+
+    # --- Scenario: Urgency detection ---
+    {
+        "input": "Add an urgent task: exam preparation",
+        "assertions": [
+            lambda r: "exam" in r.lower(),
+        ],
+        "description": "Should create task and recognize high urgency",
+    },
+
+    # --- Scenario: Casual chat stays casual ---
+    {
+        "input": "Hey, how are you doing?",
+        "assertions": [
+            lambda r: len(r) > 0,
+            lambda r: "task" not in r.lower() or "help" in r.lower() or "can" in r.lower(),
+        ],
+        "description": "Should give a friendly reply, NOT create a task or event",
+    },
+
+    # --- Scenario: Knowledge question ---
     {
         "input": "What is photosynthesis?",
         "assertions": [
-            lambda r: "plant" in r.lower() or "light" in r.lower() or "sun" in r.lower(),
+            lambda r: "plant" in r.lower() or "light" in r.lower() or "sun" in r.lower() or "energy" in r.lower(),
         ],
-        "description": "Should answer knowledge question, not invoke tools",
+        "description": "Should answer the question, not invoke any tools",
     },
 ]

@@ -23,11 +23,15 @@ from .db import (
     add_event, edit_event as db_edit_event, delete_event as db_delete_event,
     get_events,
     add_note, get_notes,
-    check_conflict,
+    check_conflict, find_next_free_slot,
 )
 from .utils import (
     normalize_time,
     detect_urgency,
+)
+from .calendar_sync import (
+    get_todays_calendar_events,
+    add_to_calendar,
 )
 
 # ---------------------------------------------------------------------------
@@ -54,15 +58,17 @@ def tool_create_task(
     title: str,
     time: str | None = None,
     urgency: str | None = None,
+    recurrence: str | None = None,
 ) -> dict:
     """
     Create a new task and persist it to Firestore.
 
     Parameters
     ----------
-    title   : short description of the task
-    time    : optional time string (any format); normalized internally
-    urgency : 'high' | 'medium' | 'low' — inferred from title if omitted
+    title      : short description of the task
+    time       : optional time string (any format); normalized internally
+    urgency    : 'high' | 'medium' | 'low' — inferred from title if omitted
+    recurrence : optional — 'daily', 'weekly', 'hourly', or 'every 2 hours' etc.
     """
     resolved_urgency = urgency or detect_urgency(title)
     resolved_time = (
@@ -74,21 +80,31 @@ def tool_create_task(
     conflict = check_conflict(uid, resolved_time)
 
     if conflict:
+        suggested = find_next_free_slot(uid, resolved_time)
         return _write(
             tool_context,
             {
                 "status": "conflict",
                 "conflict": conflict,
-                "message": f"{conflict['title']} already exists at {resolved_time}.",
+                "suggested_time": suggested,
+                "message": (
+                    f"'{conflict['title']}' is already scheduled at {resolved_time}. "
+                    f"Next free slot: {suggested}."
+                    if suggested else
+                    f"'{conflict['title']}' is already at {resolved_time} and no free slot found nearby."
+                ),
             },
         )
 
-    task = add_task(uid, title, resolved_time, resolved_urgency)
-    return _write(tool_context, {
+    task = add_task(uid, title, resolved_time, resolved_urgency, recurrence)
+    result = {
         "status": "success",
         "action": "task_created",
         "task": task,
-    })
+    }
+    if recurrence:
+        result["recurrence"] = recurrence
+    return _write(tool_context, result)
 
 
 def tool_edit_task(
@@ -174,12 +190,19 @@ def tool_schedule_event(
     conflict = check_conflict(uid, resolved_time)
 
     if conflict:
+        suggested = find_next_free_slot(uid, resolved_time)
         return _write(
             tool_context,
             {
                 "status": "conflict",
                 "conflict": conflict,
-                "message": f"{conflict['title']} already exists at {resolved_time}.",
+                "suggested_time": suggested,
+                "message": (
+                    f"'{conflict['title']}' is already scheduled at {resolved_time}. "
+                    f"Next free slot: {suggested}."
+                    if suggested else
+                    f"'{conflict['title']}' is already at {resolved_time} and no free slot found nearby."
+                ),
             },
         )
 
@@ -271,27 +294,164 @@ def tool_save_note(
 # Daily plan
 # ---------------------------------------------------------------------------
 
+URGENCY_RANK = {"high": 0, "medium": 1, "low": 2}
+
+
+def _time_sort_key(time_str: str) -> tuple:
+    """Convert 'H:MM AM/PM' to a sortable tuple."""
+    import re
+    m = re.match(r"(\d{1,2}):(\d{2})\s*(AM|PM)", (time_str or "").strip().upper())
+    if not m:
+        return (99, 0)
+    h, mins, period = int(m.group(1)), int(m.group(2)), m.group(3)
+    h24 = h % 12 + (12 if period == "PM" else 0)
+    return (h24, mins)
+
+
 def tool_daily_plan(
     tool_context: ToolContext,
 ) -> dict:
-    """Return all tasks, events, and notes sorted by time."""
+    """
+    Return all tasks, events, and notes as a smart daily briefing.
+
+    Items are sorted by time, then by urgency (high first).
+    Includes a summary with counts and busiest hour.
+    """
     uid = _uid(tool_context)
-    tasks  = sorted(get_tasks(uid),  key=lambda x: x.get("time", ""))
-    events = sorted(get_events(uid), key=lambda x: x.get("time", ""))
-    notes  = get_notes(uid)
+    tasks = get_tasks(uid)
+    events = get_events(uid)
+    notes = get_notes(uid)
+
+    # Pull in Google Calendar events too
+    calendar_events = get_todays_calendar_events()
+
+    # Sort by time, then urgency (high on top for same time)
+    tasks = sorted(tasks, key=lambda x: (
+        _time_sort_key(x.get("time", "")),
+        URGENCY_RANK.get(x.get("urgency", "low"), 2),
+    ))
+    events = sorted(events, key=lambda x: (
+        _time_sort_key(x.get("time", "")),
+        URGENCY_RANK.get(x.get("urgency", "low"), 2),
+    ))
+
+    # Build briefing summary
+    total = len(tasks) + len(events)
+    high_count = sum(
+        1 for item in tasks + events
+        if item.get("urgency") == "high"
+    )
+
+    # Find busiest hour
+    from collections import Counter
+    hour_counts = Counter()
+    for item in tasks + events:
+        t = item.get("time", "")
+        if t:
+            hour_counts[t.strip().upper()] += 1
+    busiest = hour_counts.most_common(1)[0][0] if hour_counts else None
+
+    summary = {
+        "total_items": total,
+        "task_count": len(tasks),
+        "event_count": len(events),
+        "note_count": len(notes),
+        "high_urgency_count": high_count,
+        "busiest_time": busiest,
+    }
 
     return _write(tool_context, {
         "status": "success",
         "action": "daily_plan",
-        "tasks":  tasks,
+        "summary": summary,
+        "tasks": tasks,
         "events": events,
-        "notes":  notes,
+        "google_calendar_events": calendar_events,
+        "notes": notes,
     })
 
 
 # ---------------------------------------------------------------------------
 # Public list (imported by agent.py)
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Google Calendar sync
+# ---------------------------------------------------------------------------
+
+def tool_sync_calendar(
+    tool_context: ToolContext,
+) -> dict:
+    """
+    Fetch today's events from Google Calendar and show them
+    alongside Firestore tasks/events.
+    """
+    calendar_events = get_todays_calendar_events()
+
+    uid = _uid(tool_context)
+    tasks = get_tasks(uid)
+    events = get_events(uid)
+
+    return _write(tool_context, {
+        "status": "success",
+        "action": "calendar_sync",
+        "firestore_tasks": tasks,
+        "firestore_events": events,
+        "google_calendar_events": calendar_events,
+        "message": (
+            f"Found {len(calendar_events)} Google Calendar events and "
+            f"{len(tasks)} tasks + {len(events)} events in your assistant."
+        ),
+    })
+
+
+def tool_add_to_calendar(
+    tool_context: ToolContext,
+    title: str,
+    time: str,
+) -> dict:
+    """
+    Add an event to both Firestore AND Google Calendar.
+
+    Parameters
+    ----------
+    title : event title
+    time  : time string (any format)
+    """
+    uid = _uid(tool_context)
+    resolved_time = normalize_time(time) if time else "10:00 AM"
+
+    conflict = check_conflict(uid, resolved_time)
+    if conflict:
+        suggested = find_next_free_slot(uid, resolved_time)
+        return _write(tool_context, {
+            "status": "conflict",
+            "conflict": conflict,
+            "suggested_time": suggested,
+            "message": (
+                f"'{conflict['title']}' is already at {resolved_time}. "
+                f"Next free slot: {suggested}."
+                if suggested else
+                f"'{conflict['title']}' is already at {resolved_time}."
+            ),
+        })
+
+    urgency = detect_urgency(title)
+    event = add_event(uid, title, resolved_time, urgency)
+
+    cal_result = add_to_calendar(title, resolved_time)
+
+    return _write(tool_context, {
+        "status": "success",
+        "action": "event_created_with_calendar",
+        "event": event,
+        "google_calendar": cal_result,
+        "message": (
+            f"Added '{title}' at {resolved_time} to your schedule"
+            + (" and Google Calendar." if cal_result else ".")
+        ),
+    })
+
 
 ALL_TOOLS = [
     tool_create_task,
@@ -302,4 +462,6 @@ ALL_TOOLS = [
     tool_delete_event,
     tool_save_note,
     tool_daily_plan,
+    tool_sync_calendar,
+    tool_add_to_calendar,
 ]

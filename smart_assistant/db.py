@@ -7,8 +7,8 @@ Schema
 ------
 Collection : users
 Document   : {user_id}
-Fields     : tasks   -> list[dict]   {id, title, time, urgency, created_at}
-             events  -> list[dict]   {id, title, time, created_at}
+Fields     : tasks   -> list[dict]   {id, title, time, urgency, created_at, recurrence?}
+             events  -> list[dict]   {id, title, time, urgency, created_at}
              notes   -> list[str]
 
 All writes use merge=True so partial updates never destroy sibling fields.
@@ -78,7 +78,12 @@ def get_tasks(user_id: str) -> list[dict]:
     return load(user_id, "tasks")
 
 
-def add_task(user_id: str, title: str, time: str, urgency: str) -> dict:
+def add_task(user_id: str, title: str, time: str, urgency: str,
+             recurrence: str | None = None) -> dict:
+    """
+    Create a task. Optional recurrence: 'daily', 'weekly', 'hourly',
+    or a custom string like 'every 2 hours'.
+    """
     task = {
         "id": make_id(),
         "title": title,
@@ -86,6 +91,8 @@ def add_task(user_id: str, title: str, time: str, urgency: str) -> dict:
         "urgency": urgency,
         "created_at": _now(),
     }
+    if recurrence:
+        task["recurrence"] = recurrence
     tasks = get_tasks(user_id)
     tasks.append(task)
     save(user_id, "tasks", tasks)
@@ -222,3 +229,48 @@ def check_conflict(user_id: str, time: str) -> dict | None:
     Otherwise return None.
     """
     return get_item_at_time(user_id, time)
+
+
+def find_next_free_slot(user_id: str, start_time: str, direction: str = "forward") -> str | None:
+    """
+    Given a conflicting time, find the nearest free 1-hour slot.
+
+    Searches up to 12 hours forward (or backward) from start_time.
+    Returns canonical "H:MM AM/PM" string or None if no slot found.
+    """
+    import re
+
+    m = re.match(r"(\d{1,2}):(\d{2})\s*(AM|PM)", start_time.strip().upper())
+    if not m:
+        return None
+
+    hour = int(m.group(1))
+    mins = m.group(2)
+    period = m.group(3)
+
+    # Convert to 24h for easier math
+    h24 = hour % 12 + (12 if period == "PM" else 0)
+
+    busy_times = set(get_all_times(user_id))
+
+    for offset in range(1, 13):
+        if direction == "forward":
+            candidate_h24 = (h24 + offset) % 24
+        else:
+            candidate_h24 = (h24 - offset) % 24
+
+        # Convert back to 12h
+        if candidate_h24 == 0:
+            display_hour, display_period = 12, "AM"
+        elif candidate_h24 < 12:
+            display_hour, display_period = candidate_h24, "AM"
+        elif candidate_h24 == 12:
+            display_hour, display_period = 12, "PM"
+        else:
+            display_hour, display_period = candidate_h24 - 12, "PM"
+
+        candidate = f"{display_hour}:{mins} {display_period}"
+        if candidate.strip().upper() not in busy_times:
+            return candidate
+
+    return None
