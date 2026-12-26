@@ -55,7 +55,7 @@ load_dotenv()
 MODEL = (
     os.environ.get("GOOGLE_GENAI_MODEL")
     or os.environ.get("MODEL")
-    or "gemini-3.6-flash"
+    or "litellm/groq/openai/gpt-oss-120b"
 )
 
 # ---------------------------------------------------------------------------
