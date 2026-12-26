@@ -11,4 +11,5 @@ uvicorn[standard]>=0.30.0
 pydantic>=2.7.0
 google-adk[extensions]==2.6.1
 litellm>=1.75.5
+langfuse>=4.7,<5
 python-dotenv

@@ -1,31 +1,10 @@
 """
 agent.py
 --------
-Defines every agent and wires them together.
+Defines the smart assistant agent.
 
-Architecture
-------------
-
-    User
-     │
-     ▼
-  root_agent  (Router — LlmAgent)
-     │
-     ├──► general_agent      (LlmAgent, no tools)
-     │
-     └──► sequential_agent   (SequentialAgent)
-               │
-               ├──► planner_agent    (LlmAgent, all tools)
-               │
-               └──► formatter_agent  (LlmAgent, no tools)
-
-• root_agent is what ADK Web / adk run exposes as the entry point.
-  It MUST be named `root_agent` at module level.
-• The Router delegates — it never replies itself.
-• Only planner_agent calls tools.
-• formatter_agent reads state["last_result"] written by the tools and
-  produces the final user-visible reply.
-• general_agent handles casual chat / knowledge questions with no tools.
+Single-agent architecture — one LlmAgent with all tools.
+The agent handles both general chat and task/event/note management.
 
 Compatible with: `adk web`, `adk run`, FastAPI via Runner.
 """
@@ -33,15 +12,11 @@ Compatible with: `adk web`, `adk run`, FastAPI via Runner.
 import logging
 import os
 
+import litellm
 from dotenv import load_dotenv
-from google.adk.agents import LlmAgent, SequentialAgent
+from google.adk.agents import LlmAgent
+from google.adk.models.lite_llm import LiteLlm
 
-from .instructions import (
-    FORMATTER_AGENT,
-    GENERAL_AGENT,
-    PLANNER_AGENT,
-    ROUTER_AGENT_ORCHESTRATOR,
-)
 from .tools import ALL_TOOLS
 
 # ---------------------------------------------------------------------------
@@ -51,82 +26,60 @@ from .tools import ALL_TOOLS
 logging.basicConfig(level=logging.INFO)
 load_dotenv()
 
-# ADK reads GOOGLE_GENAI_MODEL if set; fall back to MODEL, then a safe default.
-MODEL = (
+litellm.success_callback = ["langfuse"]
+litellm.failure_callback = ["langfuse"]
+
+_model_name = (
     os.environ.get("GOOGLE_GENAI_MODEL")
     or os.environ.get("MODEL")
-    or "litellm/groq/openai/gpt-oss-120b"
+    or "groq/openai/gpt-oss-120b"
 )
 
-# ---------------------------------------------------------------------------
-# General Agent
-# ---------------------------------------------------------------------------
-# Handles greetings, knowledge questions, small talk.
-# No tools — pure conversational LLM.
-# ---------------------------------------------------------------------------
-
-general_agent = LlmAgent(
-    name="general_agent",
-    model=MODEL,
-    instruction=GENERAL_AGENT,
-    tools=[],
-)
+if "/" in _model_name and not _model_name.startswith("gemini"):
+    MODEL = LiteLlm(model=_model_name)
+else:
+    MODEL = _model_name
 
 # ---------------------------------------------------------------------------
-# Planner Agent
-# ---------------------------------------------------------------------------
-# Understands intent, calls tools, emits structured JSON to state.
+# Instructions
 # ---------------------------------------------------------------------------
 
-planner_agent = LlmAgent(
-    name="planner_agent",
-    model=MODEL,
-    instruction=PLANNER_AGENT,
-    tools=ALL_TOOLS,
-)
+INSTRUCTION = """
+You are a smart personal assistant that helps users manage their schedule.
+You can create tasks, schedule events, save notes, and show daily plans.
+
+When the user asks you to do something, ALWAYS call the appropriate tool function.
+NEVER generate JSON or simulate a tool response. ALWAYS use the actual tools.
+
+TOOL USAGE:
+- "add task / remind me / todo"        → call tool_create_task
+- "every day / recurring / repeat"     → call tool_create_task with recurrence
+- "edit / update / change task"        → call tool_edit_task
+- "delete / remove / done"            → call tool_delete_task
+- "meeting / call / schedule event"    → call tool_schedule_event
+- "edit / reschedule meeting"          → call tool_edit_event
+- "cancel / delete meeting"           → call tool_delete_event
+- "note / remember / write down"      → call tool_save_note
+- "plan my day / show schedule"       → call tool_daily_plan
+- "sync calendar"                     → call tool_sync_calendar
+- "add to calendar"                   → call tool_add_to_calendar
+
+RULES:
+- Normalize times to "H:MM AM/PM" (e.g. "7pm" → "7:00 PM", "morning" → "9:00 AM")
+- Detect urgency: high (urgent/asap/exam/deadline), medium (today/meeting), low (default)
+- If the user doesn't give a time, ask them for it
+- If a tool returns a conflict, tell the user and suggest the alternative time
+- After calling a tool, respond naturally with what you did
+- For casual chat (hi, thanks, questions), just reply conversationally — no tools needed
+"""
 
 # ---------------------------------------------------------------------------
-# Formatter Agent
-# ---------------------------------------------------------------------------
-# Reads state["last_result"], produces the final natural-language reply.
-# No tools.
-# ---------------------------------------------------------------------------
-
-formatter_agent = LlmAgent(
-    name="formatter_agent",
-    model=MODEL,
-    instruction=FORMATTER_AGENT,
-    tools=[],
-)
-
-# ---------------------------------------------------------------------------
-# Sequential Agent  (Planner → Formatter)
-# ---------------------------------------------------------------------------
-# ADK SequentialAgent runs sub_agents in order and passes session state
-# between them, so the Formatter can read whatever the Planner wrote.
-# ---------------------------------------------------------------------------
-
-sequential_agent = SequentialAgent(
-    name="sequential_agent",
-    description=(
-        "Handles task management, event scheduling, notes, and daily planning. "
-        "Runs Planner then Formatter in sequence."
-    ),
-    sub_agents=[planner_agent, formatter_agent],
-)
-
-# ---------------------------------------------------------------------------
-# Root Agent  (Router)
-# ---------------------------------------------------------------------------
-# This is the agent ADK exposes.  It classifies every incoming message and
-# delegates to either general_agent or sequential_agent.
-# IMPORTANT: must be named `root_agent` for `adk web` and `adk run`.
+# Root Agent
 # ---------------------------------------------------------------------------
 
 root_agent = LlmAgent(
     name="smart_assistant",
     model=MODEL,
-    instruction=ROUTER_AGENT_ORCHESTRATOR,
-    tools=[],
-    sub_agents=[general_agent, sequential_agent],
+    instruction=INSTRUCTION,
+    tools=ALL_TOOLS,
 )
