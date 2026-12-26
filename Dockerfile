@@ -12,4 +12,4 @@ COPY . .
 
 EXPOSE 8080
 
-CMD ["sh", "-c", "adk web --host 0.0.0.0 --port ${PORT:-8080}"]
+CMD ["sh", "-c", "adk api_server --auto_create_session --with_ui --host 0.0.0.0 --port ${PORT:-8080}"]
