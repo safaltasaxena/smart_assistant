@@ -55,7 +55,7 @@ load_dotenv()
 MODEL = (
     os.environ.get("GOOGLE_GENAI_MODEL")
     or os.environ.get("MODEL")
-    or "gemini-3.7-flash"
+    or "gemini-3.6-flash"
 )
 
 # ---------------------------------------------------------------------------
